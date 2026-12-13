@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scan AR</title>
+  <style>
+    body { margin: 0; background: #000; font-family: system-ui, sans-serif; overflow: hidden; }
+    video, #layer { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+    video { object-fit: cover; }
+    .box { position: absolute; border: 3px solid #f4c21b; border-radius: 8px; }
+    .box b { position: absolute; left: -3px; top: -28px; background: #f4c21b; padding: 3px 8px; font-size: 14px; }
+    .ar { position: absolute; transform: translate(-50%, -100%); text-align: center; }
+    .ar .e { font-size: 64px; }
+    .ar .t { background: #fff; border-radius: 14px; padding: 6px 12px; font-weight: 700; }
+    #start { position: fixed; left: 20px; right: 20px; bottom: 40px; padding: 20px; font-size: 20px; }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline muted></video>
+  <div id="layer"></div>
+  <button id="start">Start the camera</button>
+
+  <script type="module">
+    import { FilesetResolver, ObjectDetector } from
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    // what to show on each kind of object: this is the design part
+    const AR = {
+      "cup":          { emoji: "♨️", text: "Coffee time!" },
+      "banana":       { emoji: "🐒", text: "Hello, banana!" },
+      "bottle":       { emoji: "💧", text: "Drink some water" },
+      "book":         { emoji: "✨", text: "Read me!" },
+      "potted plant": { emoji: "💖", text: "Water me, please" }
+    };
+
+    const video = document.querySelector("#video");
+    const layer = document.querySelector("#layer");
+
+    document.querySelector("#start").onclick = async () => {
+      document.querySelector("#start").textContent = "Loading…";
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+      const detector = await ObjectDetector.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/" +
+          "object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite" },
+        runningMode: "VIDEO", scoreThreshold: 0.5, maxResults: 3
+      });
+      video.srcObject = await navigator.mediaDevices.getUserMedia(
+        { video: { facingMode: "environment" } });   // the back camera
+      await video.play();
+      document.querySelector("#start").remove();
+
+      function frame() {
+        const result = detector.detectForVideo(video, performance.now());
+        layer.innerHTML = "";
+        for (const d of result.detections) {
+          const name = d.categories[0].categoryName;
+          const score = d.categories[0].score;
+          const b = d.boundingBox;
+          drawBox(b, name + " " + Math.round(score * 100) + "%");
+          if (AR[name]) drawAR(b, AR[name]);
+        }
+        requestAnimationFrame(frame);
+      }
+      frame();
+    };
+
+    // the video fills the screen and is cropped: video pixels → screen pixels
+    function toScreen(b) {
+      const s = Math.max(innerWidth / video.videoWidth, innerHeight / video.videoHeight);
+      const dx = (innerWidth - video.videoWidth * s) / 2;
+      const dy = (innerHeight - video.videoHeight * s) / 2;
+      return { x: dx + b.originX * s, y: dy + b.originY * s, w: b.width * s, h: b.height * s };
+    }
+    function drawBox(b, label) {
+      const r = toScreen(b), el = document.createElement("div");
+      el.className = "box";
+      Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+      el.innerHTML = "<b>" + label + "</b>";
+      layer.append(el);
+    }
+    function drawAR(b, ar) {
+      const r = toScreen(b), el = document.createElement("div");
+      const bob = Math.sin(performance.now() / 150) * 10;    // a little up-and-down movement
+      el.className = "ar";
+      Object.assign(el.style, { left: r.x + r.w / 2 + "px", top: r.y - 30 + bob + "px" });
+      el.innerHTML = "<div class='t'>" + ar.text + "</div><div class='e'>" + ar.emoji + "</div>";
+      layer.append(el);
+    }
+  </script>
+</body>
+</html>
